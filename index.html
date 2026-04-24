@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Driver Portal | Haryana Roadways</title>
+    
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#dc2626">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&display=swap" rel="stylesheet">
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="https://unpkg.com/leaflet-routing-machine@latest/dist/leaflet-routing-machine.css" />
+    
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .glass-effect { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); }
+        .hidden { display: none !important; }
+        .active-pulse { animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+        @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .5; transform: scale(1.1); } }
+        input, select { transition: all 0.2s ease-in-out; }
+        input:focus { border-color: #dc2626; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.1); }
+        
+        .leaflet-container { z-index: 1; border-radius: 1rem; }
+        .leaflet-routing-container { display: none !important; } 
+        
+        /* Smooth transition for the navigation arrow */
+        #nav-arrow-svg { transition: transform 0.4s ease-out; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-900 overflow-x-hidden">
+
+    <div id="loader" class="fixed inset-0 z-[100] flex items-center justify-center bg-white transition-opacity duration-500">
+        <div class="flex flex-col items-center text-center px-6">
+            <div class="w-12 h-12 border-4 border-red-600 border-t-transparent rounded-full animate-spin"></div>
+            <p id="loader-text" class="mt-4 font-bold text-red-600 tracking-tighter uppercase">Initializing System...</p>
+        </div>
+    </div>
+
+    <section id="view-auth" class="min-h-screen hidden flex items-center justify-center p-6">
+        <div class="w-full max-w-md bg-white p-8 rounded-[2.5rem] shadow-[0_20px_50px_rgba(0,0,0,0.1)]">
+            <div class="text-center mb-10">
+                <div class="w-20 h-20 bg-red-600 rounded-3xl mx-auto flex items-center justify-center shadow-lg mb-6 rotate-3">
+                    <svg class="w-10 h-10 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                </div>
+                <h1 class="text-3xl font-black tracking-tighter text-slate-800 uppercase">Driver Hub</h1>
+                <p id="auth-subtext" class="text-slate-400 font-medium">Please sign in to your terminal</p>
+            </div>
+
+            <div class="space-y-4">
+                <div>
+                    <label class="text-[10px] font-bold text-slate-400 ml-4 uppercase tracking-widest">Employee Email</label>
+                    <input id="email" type="email" placeholder="driver@haryana.gov.in" class="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl outline-none">
+                </div>
+                <div>
+                    <label class="text-[10px] font-bold text-slate-400 ml-4 uppercase tracking-widest">Secure Password</label>
+                    <input id="password" type="password" placeholder="••••••••" class="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl outline-none">
+                </div>
+                
+                <button onclick="handleAuth()" id="auth-btn" class="w-full bg-red-600 text-white font-black py-5 rounded-2xl shadow-xl shadow-red-200 hover:bg-red-700 transition active:scale-95">
+                    ACCESS TERMINAL
+                </button>
+
+                <p class="text-center mt-6">
+                    <span id="auth-toggle-msg" class="text-sm text-slate-500">First time on duty?</span>
+                    <button onclick="toggleAuth()" id="auth-toggle-btn" class="text-sm font-bold text-red-600 ml-1 hover:underline">Create Account</button>
+                </p>
+            </div>
+        </div>
+    </section>
+
+    <section id="view-main" class="hidden min-h-screen pb-10">
+        <nav class="sticky top-0 z-50 glass-effect border-b border-slate-200 px-6 py-4 flex justify-between items-center">
+            <div>
+                <h2 class="text-xl font-black tracking-tighter italic">HARYANA ROADWAYS</h2>
+                <span id="display-email" class="text-[10px] font-bold text-red-600 uppercase"></span>
+            </div>
+            <button onclick="logout()" class="w-10 h-10 flex items-center justify-center bg-slate-100 rounded-full text-slate-600 hover:text-red-600 transition">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path></svg>
+            </button>
+        </nav>
+
+        <main class="max-w-4xl mx-auto p-6 space-y-6">
+            
+            <div id="setup-controls" class="space-y-6 max-w-lg mx-auto">
+                <div class="bg-white p-8 rounded-[2.5rem] shadow-sm border border-slate-200">
+                    <h3 class="text-sm font-black text-slate-400 uppercase tracking-widest mb-6">Dispatch Center</h3>
+                    
+                    <label class="block text-[10px] font-bold text-slate-400 mb-2 ml-2 uppercase">Assigned Route</label>
+                    <select id="route-dropdown" class="w-full p-4 bg-slate-100 border-none rounded-2xl font-bold mb-6 focus:ring-2 ring-red-600 outline-none appearance-none">
+                        <option value="">No Routes Configured</option>
+                    </select>
+
+                    <button onclick="startTrip()" class="w-full bg-green-600 text-white font-black py-5 rounded-2xl shadow-xl shadow-green-100 hover:bg-green-700 active:scale-95 transition">
+                        ENGAGE ENGINE
+                    </button>
+                </div>
+
+                <div class="bg-slate-100 p-8 rounded-[2.5rem] border-2 border-dashed border-slate-300">
+                    <h3 class="text-sm font-black text-slate-800 uppercase tracking-widest mb-6">Add New Assignment</h3>
+                    <div class="space-y-4">
+                        <div class="grid grid-cols-2 gap-4">
+                            <input id="in-start" placeholder="Origin (e.g. Hisar)" class="p-4 bg-white rounded-2xl border border-slate-200 outline-none text-sm font-bold">
+                            <input id="in-end" placeholder="Destination (e.g. Rohtak)" class="p-4 bg-white rounded-2xl border border-slate-200 outline-none text-sm font-bold">
+                        </div>
+                        
+                        <div>
+                            <label class="text-[9px] font-black text-slate-400 ml-2 uppercase">Route Stoppages (Comma Separated)</label>
+                            <input id="in-stoppages" placeholder="e.g. Hansi Toll, Meham Bus Stand" class="w-full p-4 mt-1 bg-white rounded-2xl border border-slate-200 outline-none text-sm font-bold">
+                        </div>
+
+                        <div>
+                            <label class="text-[9px] font-black text-slate-400 ml-2 uppercase">Scheduled Departure</label>
+                            <input id="in-time" type="time" class="w-full p-4 bg-white rounded-2xl border border-slate-200 outline-none font-black text-lg">
+                        </div>
+                        <button onclick="addRoute()" class="w-full bg-slate-800 text-white font-bold py-4 rounded-2xl hover:bg-black transition">
+                            SAVE TO PROFILE
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div id="card-active-trip" class="hidden bg-slate-900 text-white p-8 rounded-[2.5rem] shadow-2xl relative border-4 border-red-600/20">
+                
+                <div class="flex flex-col md:flex-row md:items-center justify-between mb-8 gap-4">
+                    <div>
+                        <div class="flex items-center space-x-3 mb-2">
+                            <div class="w-3 h-3 bg-green-500 rounded-full active-pulse shadow-[0_0_12px_#22c55e]"></div>
+                            <span class="text-xs font-black tracking-[0.2em] text-green-400 uppercase">Telemetry Active</span>
+                        </div>
+                        <h2 id="active-route-name" class="text-3xl font-black leading-tight"></h2>
+                        <p id="active-route-time" class="text-slate-400 text-sm mt-1"></p>
+                    </div>
+                    <button onclick="stopTrip()" class="bg-white text-red-600 font-black px-6 py-4 rounded-2xl shadow-xl shadow-white/5 active:scale-95 transition whitespace-nowrap">
+                        COMPLETE MISSION
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <div class="bg-slate-800 p-4 rounded-2xl border border-slate-700 flex flex-col relative">
+                        <h3 class="text-sm font-bold text-slate-400 uppercase tracking-widest mb-3">Navigation Map</h3>
+                        <div id="map" class="w-full h-64 md:h-80 bg-slate-700 rounded-xl relative z-10"></div>
+                        <div class="flex justify-between items-center mt-3">
+                            <button onclick="centerMap()" class="text-xs bg-slate-700 hover:bg-slate-600 text-white px-3 py-1.5 rounded-lg border border-slate-600">Re-center</button>
+                            <p id="speed-display" class="text-xs text-slate-400">Speed: 0 km/h</p>
+                        </div>
+                    </div>
+
+                    <div class="bg-slate-800 p-6 rounded-2xl border border-slate-700 flex flex-col">
+                        <h3 class="text-sm font-bold text-slate-400 uppercase tracking-widest mb-4">Route Progress (Auto-Updates)</h3>
+                        <div id="stoppages-list" class="flex-1 space-y-3 overflow-y-auto max-h-80 pr-2">
+                            </div>
+                    </div>
+                </div>
+
+            </div>
+        </main>
+    </section>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/leaflet-routing-machine@latest/dist/leaflet-routing-machine.js"></script>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, updateDoc, arrayUnion, collection, addDoc, serverTimestamp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyDZTMNNDyP7vkCHVm8oX2AXTIjESRvn96E",
+            authDomain: "whereismyroadways-1af54.firebaseapp.com",
+            projectId: "whereismyroadways-1af54",
+            storageBucket: "whereismyroadways-1af54.firebasestorage.app",
+            messagingSenderId: "970343727115",
+            appId: "1:970343727115:web:be50faa410458e23af470e",
+            measurementId: "G-0EE0CLW1BD"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        // APP STATE
+        let currentUser = null;
+        let isSignup = false;
+        let activeTripId = null;
+        let myRoutes = [];
+        
+        // Tracking State
+        let geoWatchId = null;
+        let dbSyncInterval = null;
+        let currentLat = 0, currentLng = 0, currentSpeed = 0;
+        let lastLat = null, lastLng = null;
+        let tripStoppages = []; 
+        
+        // Map State
+        let map = null;
+        let routingControl = null;
+        let liveMarker = null;
+
+        const views = { auth: document.getElementById('view-auth'), main: document.getElementById('view-main'), loader: document.getElementById('loader') };
+        const cards = { setup: document.getElementById('setup-controls'), active: document.getElementById('card-active-trip') };
+
+        onAuthStateChanged(auth, async (user) => {
+            views.loader.style.opacity = '0';
+            setTimeout(() => views.loader.classList.add('hidden'), 500);
+
+            if (user) {
+                currentUser = user;
+                document.getElementById('display-email').innerText = user.email;
+                views.auth.classList.add('hidden');
+                views.main.classList.remove('hidden');
+                await syncRoutes();
+            } else {
+                views.auth.classList.remove('hidden');
+                views.main.classList.add('hidden');
+            }
+        });
+
+        window.toggleAuth = () => {
+            isSignup = !isSignup;
+            document.getElementById('auth-btn').innerText = isSignup ? 'CREATE DRIVER ACCOUNT' : 'ACCESS TERMINAL';
+            document.getElementById('auth-subtext').innerText = isSignup ? 'Register your employee credentials' : 'Please sign in to your terminal';
+        };
+
+        window.handleAuth = async () => {
+            const email = document.getElementById('email').value.trim();
+            const pass = document.getElementById('password').value;
+            if(!email || !pass) return alert("Credentials required");
+
+            try {
+                if(isSignup) {
+                    const res = await createUserWithEmailAndPassword(auth, email, pass);
+                    await setDoc(doc(db, "drivers", res.user.uid), { routes: [] });
+                } else {
+                    await signInWithEmailAndPassword(auth, email, pass);
+                }
+            } catch (e) { alert(e.message); }
+        };
+
+        window.logout = () => { if(confirm("Sign off from duty?")) signOut(auth); };
+
+        window.addRoute = async () => {
+            const start = document.getElementById('in-start').value.trim();
+            const end = document.getElementById('in-end').value.trim();
+            const stopsRaw = document.getElementById('in-stoppages').value;
+            const time = document.getElementById('in-time').value;
+
+            if(!start || !end || !time) return alert("Mission details incomplete");
+
+            const stoppagesArray = stopsRaw.split(',').map(s => s.trim()).filter(s => s.length > 0);
+
+            const routeData = { id: `R-${Date.now()}`, start, end, stoppages: stoppagesArray, startTime: time };
+            await updateDoc(doc(db, "drivers", currentUser.uid), { routes: arrayUnion(routeData) });
+            
+            ['in-start', 'in-end', 'in-stoppages', 'in-time'].forEach(id => document.getElementById(id).value = '');
+            await syncRoutes();
+            alert("Route Synced Successfully");
+        };
+
+        async function syncRoutes() {
+            const snap = await getDoc(doc(db, "drivers", currentUser.uid));
+            const dropdown = document.getElementById('route-dropdown');
+            dropdown.innerHTML = '';
+
+            if (snap.exists() && snap.data().routes?.length > 0) {
+                myRoutes = snap.data().routes.sort((a, b) => a.startTime.localeCompare(b.startTime));
+                myRoutes.forEach(r => {
+                    const opt = document.createElement('option');
+                    opt.value = r.id;
+                    opt.innerText = `[${r.startTime}] ${r.start} ⮕ ${r.end}`;
+                    dropdown.appendChild(opt);
+                });
+            } else {
+                dropdown.innerHTML = '<option value="">No Routes Saved</option>';
+            }
+        }
+
+        window.toggleStop = (id) => {
+            const stop = tripStoppages.find(s => s.id === id);
+            if(stop) stop.passed = !stop.passed;
+            renderStoppages();
+        };
+
+        function renderStoppages() {
+            const list = document.getElementById('stoppages-list');
+            if(tripStoppages.length === 0) {
+                list.innerHTML = '<p class="text-sm text-slate-500 italic">No stoppages configured.</p>';
+                return;
+            }
+
+            list.innerHTML = '';
+            tripStoppages.forEach(s => {
+                const div = document.createElement('div');
+                div.className = `flex justify-between items-center p-3 rounded-xl border transition-all ${s.passed ? 'bg-slate-900 border-green-900/50 opacity-60' : 'bg-slate-700 border-slate-600'}`;
+                
+                div.innerHTML = `
+                    <div class="flex items-center space-x-3">
+                        <div class="w-3 h-3 rounded-full ${s.passed ? 'bg-green-500' : 'bg-slate-500'}"></div>
+                        <span class="text-sm font-bold ${s.passed ? 'line-through text-slate-500' : 'text-white'}">${s.name}</span>
+                    </div>
+                    <button onclick="toggleStop(${s.id})" class="text-xs px-3 py-1.5 rounded-lg font-bold transition ${s.passed ? 'bg-slate-800 text-slate-400 hover:bg-slate-700' : 'bg-blue-600 text-white hover:bg-blue-500'}">
+                        ${s.passed ? 'Passed' : 'Manual Arrive'}
+                    </button>
+                `;
+                list.appendChild(div);
+            });
+        }
+
+        // Calculate Bearing (Direction) between two coordinates
+        function calculateBearing(lat1, lng1, lat2, lng2) {
+            const toRad = deg => deg * Math.PI / 180;
+            const toDeg = rad => rad * 180 / Math.PI;
+            const dLng = toRad(lng2 - lng1);
+            lat1 = toRad(lat1); lat2 = toRad(lat2);
+            const y = Math.sin(dLng) * Math.cos(lat2);
+            const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLng);
+            return (toDeg(Math.atan2(y, x)) + 360) % 360;
+        }
+
+        const delay = ms => new Promise(res => setTimeout(res, ms));
+        
+        async function geocodeAddress(address) {
+            try {
+                const query = encodeURIComponent(`${address}, Haryana, India`);
+                const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${query}&limit=1`);
+                const data = await res.json();
+                if(data && data.length > 0) return L.latLng(data[0].lat, data[0].lon);
+            } catch (err) {}
+            return null;
+        }
+
+        window.startTrip = async () => {
+            const selectedId = document.getElementById('route-dropdown').value;
+            const route = myRoutes.find(r => r.id === selectedId);
+            if(!route) return alert("Select a valid mission");
+
+            const loader = document.getElementById('loader');
+            document.getElementById('loader-text').innerText = "Plotting Route & Extracting Coordinates...";
+            loader.classList.remove('hidden'); loader.style.opacity = '1';
+
+            // 1. Plot Waypoints & Save Stoppage Coordinates
+            let waypoints = [];
+            tripStoppages = []; 
+            
+            let startLoc = await geocodeAddress(route.start);
+            if(startLoc) waypoints.push(startLoc);
+            
+            for(let i=0; i<route.stoppages.length; i++) {
+                await delay(1000); 
+                let stopLoc = await geocodeAddress(route.stoppages[i]);
+                if(stopLoc) {
+                    waypoints.push(stopLoc);
+                    // Store the exact coordinates for the Geofencing feature
+                    tripStoppages.push({ 
+                        id: Date.now() + i, 
+                        name: route.stoppages[i], 
+                        passed: false, 
+                        lat: stopLoc.lat, 
+                        lng: stopLoc.lng 
+                    });
+                }
+            }
+
+            let endLoc = await geocodeAddress(route.end);
+            if(endLoc) waypoints.push(endLoc);
+
+            if(waypoints.length < 2) {
+                loader.classList.add('hidden');
+                return alert("Could not locate route on map.");
+            }
+
+            // 2. Setup Firebase Document
+            renderStoppages();
+            const tripRef = await addDoc(collection(db, "trips"), {
+                driverId: currentUser.uid, route: route, status: "ongoing",
+                location: { lat: startLoc.lat, lng: startLoc.lng },
+                currentSpeed: 0, stoppages: tripStoppages,
+                lastUpdated: serverTimestamp()
+            });
+            activeTripId = tripRef.id;
+
+            // 3. UI Swap
+            cards.setup.classList.add('hidden');
+            cards.active.classList.remove('hidden');
+            document.getElementById('active-route-name').innerText = `${route.start} ⮕ ${route.end}`;
+            document.getElementById('active-route-time').innerText = `Departure: ${route.startTime} | Status: Online`;
+
+            // 4. Draw Map
+            drawMap(waypoints);
+            
+            loader.style.opacity = '0';
+            setTimeout(() => loader.classList.add('hidden'), 500);
+
+            initLiveTracking();
+            dbSyncInterval = setInterval(syncTrackingDataToDB, 15000);
+        };
+
+        function drawMap(waypoints) {
+            if(map !== null) { map.remove(); map = null; routingControl = null; liveMarker = null; }
+
+            map = L.map('map', { zoomControl: false }).setView(waypoints[0], 16); // Start closer up
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+
+            routingControl = L.Routing.control({
+                waypoints: waypoints,
+                routeWhileDragging: false,
+                addWaypoints: false,
+                fitSelectedRoutes: true,
+                show: false,
+                lineOptions: { styles: [{color: '#3b82f6', opacity: 0.8, weight: 6}] }
+            }).addTo(map);
+
+            // Google Maps Style Navigation Arrow
+            const navIcon = L.divIcon({
+                className: 'custom-nav-icon',
+                html: `<div id="nav-arrow-svg" style="transform: rotate(0deg);">
+                         <svg viewBox="0 0 24 24" fill="#22c55e" stroke="white" stroke-width="2" width="40" height="40" style="filter: drop-shadow(0px 4px 4px rgba(0,0,0,0.4));">
+                            <path d="M12 2L2 22l10-4 10 4L12 2z" />
+                         </svg>
+                       </div>`,
+                iconSize: [40, 40],
+                iconAnchor: [20, 20] // Centers the arrow exactly on the GPS coordinate
+            });
+
+            liveMarker = L.marker(waypoints[0], { icon: navIcon, zIndexOffset: 1000 }).addTo(map);
+
+            setTimeout(() => { map.invalidateSize(); }, 300);
+        }
+
+        window.centerMap = () => {
+            if(map && currentLat) map.panTo([currentLat, currentLng], { animate: true, duration: 1 });
+        };
+
+        function initLiveTracking() {
+            if (!navigator.geolocation) return;
+
+            geoWatchId = navigator.geolocation.watchPosition(
+                (pos) => {
+                    currentLat = pos.coords.latitude;
+                    currentLng = pos.coords.longitude;
+                    currentSpeed = pos.coords.speed || 0; 
+                    
+                    const speedKmH = (currentSpeed * 3.6).toFixed(1);
+                    document.getElementById('speed-display').innerText = `Speed: ${speedKmH} km/h`;
+
+                    // Update Map Marker & Camera Panning
+                    const latlng = [currentLat, currentLng];
+                    if(liveMarker) {
+                        liveMarker.setLatLng(latlng);
+                        map.panTo(latlng, { animate: true, duration: 1.5 }); // Smooth camera follow
+                        
+                        // Calculate Heading & Rotate Arrow
+                        let heading = pos.coords.heading; 
+                        if (heading === null || isNaN(heading)) {
+                            // If phone doesn't provide heading, calculate it based on previous coordinate
+                            if (lastLat !== null) heading = calculateBearing(lastLat, lastLng, currentLat, currentLng);
+                            else heading = 0;
+                        }
+                        const arrowElement = document.getElementById('nav-arrow-svg');
+                        if(arrowElement) arrowElement.style.transform = `rotate(${heading}deg)`;
+                    }
+
+                    // Auto-Arrival Geofencing Check
+                    let updatedStops = false;
+                    tripStoppages.forEach(stop => {
+                        if (!stop.passed) {
+                            // Check distance using Leaflet's built in distance calculator (in meters)
+                            const distance = map.distance(latlng, [stop.lat, stop.lng]);
+                            if (distance <= 150) { // If within 150 meters
+                                stop.passed = true;
+                                updatedStops = true;
+                            }
+                        }
+                    });
+
+                    if(updatedStops) renderStoppages();
+
+                    lastLat = currentLat;
+                    lastLng = currentLng;
+                },
+                (err) => console.warn("GPS Signal Issue:", err.message),
+                { enableHighAccuracy: true, maximumAge: 0 }
+            );
+        }
+
+        async function syncTrackingDataToDB() {
+            if(!activeTripId || currentLat === 0) return;
+            await updateDoc(doc(db, "trips", activeTripId), {
+                location: { lat: currentLat, lng: currentLng },
+                currentSpeed: currentSpeed,
+                stoppages: tripStoppages, // Syncs geofenced stops to the cloud for passengers to see
+                lastUpdated: serverTimestamp()
+            });
+        }
+
+        window.stopTrip = async () => {
+            if(confirm("Complete and close this mission?")) {
+                if(geoWatchId) navigator.geolocation.clearWatch(geoWatchId);
+                if(dbSyncInterval) clearInterval(dbSyncInterval);
+                await updateDoc(doc(db, "trips", activeTripId), { status: "completed" });
+                cards.setup.classList.remove('hidden');
+                cards.active.classList.add('hidden');
+                activeTripId = null;
+            }
+        };
+
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(e => console.log(e)));
+        }
+    </script>
+</body>
+</html>
